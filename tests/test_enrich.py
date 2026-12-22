@@ -2038,6 +2038,7 @@ async def test_a_claimed_candidate_is_leased_and_not_taken_twice(session):
     assert await enrich._claim(SessionLocal, cand.id, now=NOW, state="enriching") == (
         company.id,
         0,
+        "warm",
     )
     leased = await reload(session, cand)
     assert leased.next_enrich_at == NOW + enrich.LEASE
