@@ -646,6 +646,8 @@ CREATE INDEX ix_lead_reviews_remind    ON lead_reviews (remind_at) WHERE state =
 | hold | scored, excluded, suppressed | a new signal re-scores; a manager's `/tel` phone re-scores at once; manager answers `said_no` → suppressed + suppression(dnc), `wrong_or_b2c` → excluded(b2c); 365 d without a signal → row deleted (company kept, R6) |
 | pushed · rejected · excluded · suppressed | — | terminal for this row |
 
+**As built 2026-12-22:** a `warm` candidate with a usable phone and a score at or over the average-card floor goes to `review` once, and a `cold` exhibitor of a show at most 90 days old is enriched once with the free steps before `hold` (04 OQ 27).
+
 A new candidate for the same company may be created only when no open one exists (`ux_lead_candidates_open`) **and**: after `pushed` — the outcome is terminal or absent for 90 d, a new signal is newer than `pushed_at`, and the month differs; after `rejected` — 180 d passed and a new signal arrived; after `suppressed` — the suppression row is gone (`suppressed_by IS NULL` on a `suppressed` candidate means exactly that: four writers retire suppression rows — R6, the ERP full pull, the `manual_import` retirement, the outcomes retractions — and the FK's `SET NULL` keeps the candidate); after `excluded` with `competitor|supplier_cn|liquidated` — never (owner can clear the company flag by hand).
 
 As built (T-18, its review, the integration and the E2E review, at `8a1935e`; `services/candidates.py`):

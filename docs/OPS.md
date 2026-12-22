@@ -39,8 +39,8 @@ Telegram accounts, 10:00–17:00 Tashkent (`docs/sotuv-playbook.md`).
 
 ### 1.1 Running a source now (`make collect`)
 
-`make collect SOURCE=directories` (or `SOURCE=exhibitors`) runs that collector once, now,
-instead of waiting for its cron (directories: Thursday 23:00; exhibitors: Monday 09:00). It
+`make collect SOURCE=directories` (or `SOURCE=exhibitors`, `SOURCE=serp_layer`) runs that collector once, now,
+instead of waiting for its cron (directories: Thursday 23:00; exhibitors: Monday 09:00; web search: daily 10:00 and 14:00). It
 is the run the scheduler makes — the worker's own job for that slot of `JOB_TABLE`, in a
 one-off container beside the running worker, which keeps its scheduler lock and its
 schedule: robots.txt, the per-host pace (one request per 10 s per site), the 403/429 breaker, the daily page budget,
@@ -53,7 +53,7 @@ of that source and the manual one never overlap either: whichever claims it firs
 other is told «… hozir yigʻilmoqda …», with the latest time the source frees.
 
 - **Which sources.** `make collect` with no `SOURCE` prints the ones it takes, read from the
-  worker's table: the built collectors (today `directories`, `exhibitors`). A slot whose
+  worker's table: the built collectors (today `directories`, `exhibitors`, `serp_layer`). A slot whose
   collector is not built yet (`hh_vacancies`, OLX, Instagram, the maps …) says «hali
   qurilmagan» and is offered the day its task fills the slot. A variant slot (a source's
   second cadence, such as `directories_full`) is run by hand only when named in
@@ -222,6 +222,12 @@ other is told «… hozir yigʻilmoqda …», with the latest time the source fr
     organiser figures when the new ones are published). `registry_lookup` (enrichment's E4/E4′
     on orginfo.uz; while it is off E4 says `skipped`, and an owner's `/stir` waits for it).
     `enrich_site` (company sites and `t.me/s/` pages) is seeded on.
+13. Web search (`serp_layer`, 03 §2.1). It needs at least one engine. **Brave**, the steadier
+    one: a key with a hard spending limit in `.env` as `BRAVE_API_KEY`. **Our own SearXNG**,
+    free: `SEARXNG_URL=http://searxng:8080` in `.env` and `docker compose --profile searxng up -d
+    searxng`; public engines may refuse a server's address, so it can go quiet for a day. Then
+    `make reload`, switch on `serp_layer` and the engine's row (`search_brave` /
+    `search_searxng`) on `/manbalar`, and try one run with `make collect SOURCE=serp_layer`.
 
 ## 3. Incidents (06 §4.6)
 

@@ -1,0 +1,14 @@
+# The agent's own SearXNG (docker compose --profile searxng up -d), reachable
+# only inside the compose network.
+# Startpage and Mojeek are left out: SearXNG reaches them by solving a CAPTCHA.
+use_default_settings:
+  engines:
+    keep_only: [duckduckgo, brave]
+server:
+  limiter: false
+  image_proxy: false
+search:
+  formats: [html, json]
+engines:
+  - name: brave
+    disabled: false

@@ -30,6 +30,8 @@ outcomes/quarter/year walks), each ``run_collector(ErpSync, variant=…)``;
 ``telegram_monitor`` (T-14, ``run_collector(TelegramMonitor)``);
 ``exhibitors`` (T-32, ``run_collector(Exhibitors)``, Monday 09:00 on
 ``sources.exhibitors.cron``: the show lists in their window, 03 §2.8);
+``serp_layer`` (T-25, ``run_collector(SerpLayer)``, 10:00 and 14:00: a slice
+of the week's web searches and the firms' own sites they lead to);
 ``classify`` (T-15, ``services/classify.classify_job``, woken by
 ``cs_interaction``); the batch lane (T-16, ``services/model_jobs``):
 ``model_batch_submit`` at 23:30 and ``model_batch_collect`` every 30 minutes
@@ -130,6 +132,7 @@ from clientscrapper.collectors.base import Collector
 from clientscrapper.collectors.directories import Directories
 from clientscrapper.collectors.exhibitors import Exhibitors
 from clientscrapper.collectors.runner import run_collector
+from clientscrapper.collectors.serp_layer import SerpLayer
 from clientscrapper.collectors.telegram_monitor import TelegramMonitor
 from clientscrapper.config import settings
 from clientscrapper.db.models import CollectorRun, Heartbeat, Source
@@ -324,7 +327,14 @@ def job_table() -> tuple[JobSlot, ...]:
             wakes_on=chats.INTERACTION_CHANNEL,
             note="join (10–20 h) and backfill (01:00) run in the userbot process",
         ),
-        _collector("serp_layer", "0 10,14 * * *", "T-25", "serp_layer", primary=True),
+        JobSlot(
+            "serp_layer",
+            ("0 10,14 * * *",),
+            "T-25",
+            collector_job(SerpLayer),
+            source_key=SerpLayer.key,
+            primary=True,
+        ),
         _collector("serp_layer_night", "10 2 * * *", "T-25", "serp_layer", "night"),
         _collector(
             "instagram_discovery",

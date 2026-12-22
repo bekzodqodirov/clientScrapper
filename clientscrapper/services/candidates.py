@@ -131,6 +131,9 @@ APPROVED_BY_RE: Final = re.compile(r"^(?:owner:\d+|manager:\d+|auto:[a-z][a-z0-9
 FIRST_ENRICH_DELAY: Final = timedelta(hours=1)
 # enrich_attempts' CHECK; the phone-less review is the third attempt's verdict.
 MAX_ENRICH_ATTEMPTS: Final = 3
+# How long after its show an exhibitor is still worth a first look whatever
+# its tier (04 open question 27 b).
+FRESH_EXHIBITOR: Final = timedelta(days=90)
 # 02 §2.9 re-opening windows.
 REOPEN_AFTER_PUSH: Final = timedelta(days=90)
 REOPEN_AFTER_REJECT: Final = timedelta(days=180)
@@ -236,6 +239,11 @@ class RouteFacts:
     # (``score_breakdown.gates.no_phone``) the row carries.
     usable_phone: bool = True
     no_phone: bool = False
+    # ``gates.warm_card`` is set and the fresh score still carries it: a
+    # usable phone and a total at or over the floor (``warm_card_holds``).
+    warm_card: bool = False
+    # Exhibited within ``FRESH_EXHIBITOR``, or no such show.
+    fresh_exhibitor: bool = False
 
 
 def route(state: str, tier: Tier, facts: RouteFacts, *, now: datetime) -> tuple[str, ...]:
@@ -248,20 +256,34 @@ def route(state: str, tier: Tier, facts: RouteFacts, *, now: datetime) -> tuple[
       clock runs on);
     * ``hold``: a hold that has not run out stays (a cooldown, a handoff);
       else hot → review, warm → enriching while attempts are left; cold stays;
+    * a warm-card candidate (``warm_card``) coming back from a hold goes to
+      ``review`` as a hot one would — never to ``approved``;
+    * a cold **fresh exhibitor** gets one enrichment attempt before it is held
+      (04 open question 27 b): a show's list alone scores 22–25, so nobody
+      ever looked for its phone;
     * ``review``: stays — the owner answers it — unless it has no usable phone
       and is not the phone-less handoff: then ``hold`` (06 §1.3 refuses a
       review card with neither)."""
     hot_to = "approved" if facts.auto_push else "review"
+    first_look = tier == "cold" and facts.fresh_exhibitor and facts.enrich_attempts == 0
     if state in ("found", "scored"):
         to = {"hot": hot_to, "warm": "enriching", "cold": "hold"}[tier]
+        if first_look:
+            to = "enriching"
         return ("scored", to) if state == "found" else (to,)
     if state == "enriching":
+        if first_look:
+            return ()
         return {"hot": ("scored", hot_to), "warm": (), "cold": ("scored", "hold")}[tier]
     if state == "hold":
         if facts.hold_until is not None and facts.hold_until > now:
             return ()
         if tier == "hot":
             return ("scored", hot_to)
+        if tier == "warm" and facts.warm_card:
+            return ("scored", "review")
+        if first_look:
+            return ("scored", "enriching")
         if tier == "warm" and facts.enrich_attempts < MAX_ENRICH_ATTEMPTS:
             return ("scored", "enriching")
         return ()
@@ -685,6 +707,80 @@ def is_handoff(breakdown: Mapping[str, Any] | None) -> bool:
 
 _handoff = is_handoff
 
+# ``score_breakdown.gates`` keys: this candidate may be carded at the warm
+# floor; and when the sweep of parked candidates last judged it.
+WARM_CARD: Final = "warm_card"
+PARKED_JUDGED: Final = "parked_judged"
+
+
+def is_warm_card(breakdown: Mapping[str, Any] | None) -> bool:
+    """``score_breakdown.gates.warm_card`` is set and warm cards are on."""
+    gates = (breakdown or {}).get("gates")
+    return (
+        settings.warm_card_min > 0
+        and isinstance(gates, Mapping)
+        and gates.get(WARM_CARD) is True
+    )
+
+
+def card_floor(breakdown: Mapping[str, Any] | None) -> int:
+    """The total a candidate's card, its ✅ and its push need: 60, or
+    ``WARM_CARD_MIN`` for a candidate carded warm. One home, so the card, the
+    tap and the push gate cannot disagree (04 §7 item 13)."""
+    if is_warm_card(breakdown):
+        return min(settings.warm_card_min, scoring.HOT_MIN)
+    return scoring.HOT_MIN
+
+
+def warm_card_due(result: ScoreResult) -> bool:
+    """A company worth one «oʻrtacha ball» card: warm, at or over
+    ``WARM_CARD_MIN``, with a phone a manager can ring."""
+    return (
+        settings.warm_card_min > 0
+        and result.tier == "warm"
+        and result.usable_phone
+        and result.total >= settings.warm_card_min
+    )
+
+
+def _mark_gate(candidate: LeadCandidate, key: str, value: Any) -> None:
+    breakdown = dict(candidate.score_breakdown or {})
+    breakdown["gates"] = {**dict(breakdown.get("gates") or {}), key: value}
+    candidate.score_breakdown = breakdown
+
+
+def mark_warm_card(candidate: LeadCandidate) -> None:
+    _mark_gate(candidate, WARM_CARD, True)
+
+
+def mark_parked_judged(candidate: LeadCandidate, *, now: datetime) -> None:
+    _mark_gate(candidate, PARKED_JUDGED, now.isoformat())
+
+
+def fresh_exhibitor_sql(now: datetime) -> sa.ColumnElement[bool]:
+    """The candidate's company was on a show's list within
+    ``FRESH_EXHIBITOR`` (04 open question 27 b)."""
+    return (
+        sa.select(Signal.id)
+        .where(
+            Signal.company_id == LeadCandidate.company_id,
+            Signal.key == "vol_exhibitor",
+            Signal.observed_at >= now - FRESH_EXHIBITOR,
+        )
+        .exists()
+    )
+
+
+async def _fresh_exhibitor(
+    session: AsyncSession, candidate: LeadCandidate, result: ScoreResult, now: datetime
+) -> bool:
+    if result.tier != "cold" or candidate.enrich_attempts > 0:
+        return False  # the only case ``route`` asks about
+    found = await session.scalar(
+        sa.select(fresh_exhibitor_sql(now)).where(LeadCandidate.id == candidate.id)
+    )
+    return bool(found)
+
 
 async def _attribute(session: AsyncSession, candidate: LeadCandidate) -> None:
     """Name the candidate's source when its creation could not (02 §2.9
@@ -848,6 +944,8 @@ async def apply_score(
         enrich_attempts=candidate.enrich_attempts,
         usable_phone=result.usable_phone,
         no_phone=_handoff(candidate.score_breakdown),
+        warm_card=is_warm_card(candidate.score_breakdown) and warm_card_due(result),
+        fresh_exhibitor=await _fresh_exhibitor(session, candidate, result, now),
     )
     state = candidate.state
     if walk is None:

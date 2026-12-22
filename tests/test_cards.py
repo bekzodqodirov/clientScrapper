@@ -21,7 +21,7 @@ from decimal import Decimal
 import pytest
 
 from clientscrapper.bot import keyboards
-from clientscrapper.services import cards, gates, signals
+from clientscrapper.services import candidates, cards, gates, signals
 from clientscrapper.services.candidates import PersonView
 from clientscrapper.services.cards import CardRefused, ManagerView, ReviewView
 from clientscrapper.services.suppression import Hit
@@ -297,6 +297,22 @@ def test_a_push_refusal_note_is_line_two_and_the_owners_word_is_not_shown():
     assert cards.render_review(review(note="shared_ok")).text == OWNER_CARD
     assert cards.refusal_note(None) is None
     assert cards.refusal_note("  ") is None
+
+
+def test_a_warm_card_says_so_and_holds_to_its_own_floor():
+    breakdown = {**view().breakdown, "gates": {candidates.WARM_CARD: True}}
+    warm = replace(view(), score=52, breakdown=breakdown)
+    lines = cards.render_review(review(candidate=warm, live_score=52)).text.splitlines()
+    assert lines[1] == cards.WARM_CARD_UZ
+    # 45 is its floor, not 60; under it the card is refused like any other.
+    with pytest.raises(CardRefused):
+        cards.render_review(review(candidate=warm, live_score=44))
+    # Carded warm and grown hot since: an ordinary card.
+    hot = replace(warm, score=74)
+    assert cards.WARM_CARD_UZ not in cards.render_review(review(candidate=hot)).text
+    # The same score never carded warm is still refused under 60.
+    with pytest.raises(CardRefused):
+        cards.render_review(review(live_score=52))
 
 
 def test_an_answered_card_keeps_its_body_without_the_gate_line_or_the_note():

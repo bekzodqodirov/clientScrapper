@@ -1377,6 +1377,52 @@ async def test_a_running_row_carries_its_pages_before_the_run_ends(
             await task
 
 
+class LosesCancel:
+    """A session factory whose connect answers a cancellation with an ordinary
+    error, as a fresh psycopg connection cancelled inside its first rollback
+    does: «Explicit rollback() forbidden within a Transaction context»."""
+
+    def __init__(self) -> None:
+        self.entered = asyncio.Event()
+
+    def __call__(self) -> LosesCancel:
+        return self
+
+    async def __aenter__(self):
+        self.entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise RuntimeError("the cancellation was lost") from None
+
+    async def __aexit__(self, *exc) -> None:
+        return None
+
+
+async def test_a_watch_that_loses_its_cancellation_still_ends(clock, monkeypatch):
+    """The run waits for its watch to let go: a cancellation the driver turned
+    into an error must not leave the watch ticking and the run open for ever."""
+    monkeypatch.setattr(runner_module, "RUN_WATCH", timedelta(0))
+    sessions = LosesCancel()
+    watch = runner_module._Watch()
+    budget = Budget(pages=1, usd=Decimal(0), deadline=clock.now())
+    task = asyncio.ensure_future(
+        runner_module._watch_run(
+            sessions,
+            1,
+            fetcher_for(directory_site(clock)),
+            budget,
+            started=clock.now(),
+            watch=watch,
+        )
+    )
+    await asyncio.wait_for(sessions.entered.wait(), timeout=10)
+    stopping = asyncio.ensure_future(runner_module._stop(task, watch))
+    done, _ = await asyncio.wait({stopping}, timeout=2)
+    task.cancel()  # a red run must not hang the suite
+    assert stopping in done
+
+
 class PausedMidway(Directory):
     """Fetches page 1, waits until the run's watch has seen /toxtat, then
     asks for page 2."""

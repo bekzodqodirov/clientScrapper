@@ -519,6 +519,25 @@ NO_FACTS = RouteFacts()
         ("hold", "warm", NO_FACTS, ("scored", "enriching")),
         ("hold", "warm", RouteFacts(enrich_attempts=3), ()),
         ("hold", "cold", NO_FACTS, ()),
+        # a warm card back from a hold is asked again, never auto-approved
+        (
+            "hold",
+            "warm",
+            RouteFacts(enrich_attempts=3, warm_card=True, auto_push=True),
+            ("scored", "review"),
+        ),
+        ("hold", "warm", RouteFacts(warm_card=True, hold_until=NOW + timedelta(1)), ()),
+        # a fresh exhibitor: one look whatever its tier, then held
+        ("found", "cold", RouteFacts(fresh_exhibitor=True), ("scored", "enriching")),
+        ("hold", "cold", RouteFacts(fresh_exhibitor=True), ("scored", "enriching")),
+        ("enriching", "cold", RouteFacts(fresh_exhibitor=True), ()),
+        (
+            "enriching",
+            "cold",
+            RouteFacts(fresh_exhibitor=True, enrich_attempts=1),
+            ("scored", "hold"),
+        ),
+        ("hold", "cold", RouteFacts(fresh_exhibitor=True, enrich_attempts=1), ()),
         ("review", "hot", NO_FACTS, ()),
         ("review", "cold", NO_FACTS, ()),
         # a review row that lost its phone and is not the handoff steps back

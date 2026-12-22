@@ -163,6 +163,8 @@ SITE_SOURCE: Final = company_site.SITE_SOURCE
 REGISTRY_SOURCE: Final = registry.SOURCE_KEY
 COLLECTOR_VERSION: Final = "enrich@1"
 ENRICH_LIMIT: Final = 30
+# Parked candidates ``sweep_parked`` judges per run (no request, no cost).
+SWEEP_LIMIT: Final = 20
 # 04 §3: next_enrich_at = now + {1 h, 24 h, 7 d}: before the first attempt
 # (candidates.FIRST_ENRICH_DELAY), after the first, after the second.
 SCHEDULE: Final = (timedelta(hours=1), timedelta(hours=24), timedelta(days=7))
@@ -213,6 +215,9 @@ class CompanyQuery:
     name_key: str
     city: str | None
     instagram: str | None = None
+    #: A cold candidate's look costs nothing: a finder with a free engine asks
+    #: only that one, and one whose ``estimate`` is above zero is not asked.
+    free_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,6 +429,8 @@ class Attempt:
     mode: str  # attempt | stir
     attempt: int | None
     steps: tuple[str, ...]
+    #: The score is under 40: this look may not spend money (``step_e5``).
+    cold: bool = False
     entries: list[dict[str, Any]] = field(default_factory=list)
     deferred: bool = False
     stopped: str | None = None
@@ -1381,6 +1388,7 @@ async def step_e5(ctx: Context, run: Attempt, facts: Facts) -> list[dict[str, An
         name_key=facts.name_key,
         city=facts.city,
         instagram=facts.instagram,
+        free_only=run.cold,
     )
     out: list[dict[str, Any]] = []
     for finder in ctx.tools.finders:
@@ -1398,6 +1406,17 @@ async def step_e5(ctx: Context, run: Attempt, facts: Facts) -> list[dict[str, An
             )
             continue
         estimate = finder.estimate(query)
+        if query.free_only and estimate > 0:
+            out.append(
+                entry(
+                    "E5",
+                    "skipped:cold",
+                    now=ctx.now,
+                    attempt=run.attempt,
+                    found={"finder": finder.key},
+                )
+            )
+            continue
         spent = await _company_spend(ctx, facts.company_id)
         if over_company_cap(spent, estimate):
             out.append(
@@ -1663,6 +1682,24 @@ async def finish(
             auto_push=await candidates._auto_push(session, candidate.primary_source_key),
             gate=gate,
         )
+        if (
+            candidate.state == "enriching"
+            and not run.deferred
+            and candidates.warm_card_due(result)
+        ):
+            # One look is enough for a firm that already has a phone: it is
+            # carded as an «oʻrtacha ball» instead of being parked in silence
+            # after the third (its gates judged as for any card).
+            candidates.mark_warm_card(candidate)
+            walked += await candidates.apply_score(
+                session,
+                candidate,
+                result,
+                now=now,
+                auto_push=False,
+                gate=gate,
+                walk=("scored", "review"),
+            )
         if candidate.state == "enriching":
             if run.deferred:
                 candidate.next_enrich_at = tomorrow_morning(now)
@@ -1803,12 +1840,111 @@ async def reask_handoffs(
     return moved
 
 
+# --- the parked backlog ----------------------------------------------------------------
+
+
+async def sweep_parked(
+    session_factory: SessionFactory, *, now: datetime, limit: int = SWEEP_LIMIT
+) -> dict[str, int]:
+    """Candidates held with **no timer** that today's rules would not park:
+    a warm one a card is due for, a fresh exhibitor nobody looked at. Each is
+    re-scored, gated and routed once; ``gates.parked_judged`` keeps it out of
+    the next sweep until its company gets a new signal, so a row that fails
+    its gate never blocks the queue's head. Best score first."""
+    judged = LeadCandidate.score_breakdown["gates"][candidates.PARKED_JUDGED].astext
+    floor = settings.warm_card_min
+    warm = sa.and_(
+        sa.literal(floor > 0),
+        LeadCandidate.tier == "warm",
+        LeadCandidate.score >= floor,
+    )
+    first_look = sa.and_(
+        LeadCandidate.tier == "cold",
+        LeadCandidate.enrich_attempts == 0,
+        candidates.fresh_exhibitor_sql(now),
+    )
+    asked = (
+        sa.select(LeadReview.id)
+        .where(LeadReview.candidate_id == LeadCandidate.id, LeadReview.kind == "owner")
+        .exists()
+    )
+    parked = sa.and_(
+        LeadCandidate.state == "hold",
+        LeadCandidate.hold_until.is_(None),
+        sa.or_(warm, first_look),
+        ~asked,
+        ~candidates.synthetic_sql(),
+        sa.or_(
+            judged.is_(None),
+            Company.last_signal_at > sa.cast(judged, sa.DateTime(timezone=True)),
+        ),
+    )
+    async with session_factory() as session:
+        due = list(
+            await session.scalars(
+                sa.select(LeadCandidate.id)
+                .join(Company, Company.id == LeadCandidate.company_id)
+                .where(parked)
+                .order_by(LeadCandidate.score.desc(), LeadCandidate.id)
+                .limit(limit)
+            )
+        )
+    moved: dict[str, int] = {}
+    for candidate_id in due:
+        async with session_factory() as session, session.begin():
+            company_id = await session.scalar(
+                sa.select(LeadCandidate.company_id).where(
+                    LeadCandidate.id == candidate_id
+                )
+            )
+            if company_id is None or await _locked_company(session, company_id) is None:
+                continue
+            candidate = await session.scalar(
+                sa.select(LeadCandidate)
+                .where(
+                    LeadCandidate.id == candidate_id,
+                    LeadCandidate.state == "hold",
+                    LeadCandidate.hold_until.is_(None),
+                )
+                .with_for_update(skip_locked=True)
+                .execution_options(populate_existing=True)
+            )
+            if candidate is None:
+                continue
+            result = await candidates.rescore(session, candidate, now=now)
+            candidates.mark_parked_judged(candidate, now=now)
+            if candidates.warm_card_due(result):
+                candidates.mark_warm_card(candidate)
+            walked = await candidates.apply_score(
+                session,
+                candidate,
+                result,
+                now=now,
+                auto_push=False,
+                gate=await gates.evaluate(session, candidate.company_id, now=now),
+            )
+            if walked:
+                moved[walked[-1]] = moved.get(walked[-1], 0) + 1
+                _trail(
+                    candidate,
+                    [
+                        entry(
+                            "parked",
+                            walked[-1],
+                            now=now,
+                            attempt=candidate.enrich_attempts,
+                        )
+                    ],
+                )
+    return moved
+
+
 # --- the queues -------------------------------------------------------------------------
 
 
 async def _claim(
     session_factory: SessionFactory, candidate_id: uuid.UUID, *, now: datetime, state: str
-) -> tuple[uuid.UUID, int] | None:
+) -> tuple[uuid.UUID, int, str | None] | None:
     """Take one due candidate: its company, then the candidate (``SKIP
     LOCKED``), still due, still in ``state``; lease it (``next_enrich_at``
     moved ``LEASE`` on) so no other run takes it meanwhile."""
@@ -1838,7 +1974,7 @@ async def _claim(
         if candidate is None:
             return None
         candidate.next_enrich_at = now + LEASE
-        return company_id, candidate.enrich_attempts
+        return company_id, candidate.enrich_attempts, candidate.tier
 
 
 # Where /stir leaves its mark (services/owner.set_stir): an evidence row at
@@ -1889,7 +2025,13 @@ async def _due(
                     LeadCandidate.next_enrich_at.is_not(None),
                     LeadCandidate.next_enrich_at <= now,
                 )
-                .order_by(LeadCandidate.next_enrich_at, LeadCandidate.id)
+                # A show's list brings hundreds of cold firms at once: they
+                # wait behind every warm one that is due.
+                .order_by(
+                    sa.case((LeadCandidate.tier == "cold", 1), else_=0),
+                    LeadCandidate.next_enrich_at,
+                    LeadCandidate.id,
+                )
                 .limit(limit)
             )
         ).all()
@@ -2057,6 +2199,9 @@ async def _enrich_batch(
     budget_left = limit
     report.reasked = await reask_handoffs(session_factory, now=now, limit=budget_left)
     budget_left -= report.reasked
+    # No request is made for these, so they take nothing from the run's limit.
+    for state, count in (await sweep_parked(session_factory, now=now)).items():
+        report.moved[state] = report.moved.get(state, 0) + count
     try:
         for attempts in (False, True):
             if budget_left <= 0:
@@ -2077,7 +2222,7 @@ async def _enrich_batch(
                 )
                 if claimed is None:
                     continue
-                company_id, done = claimed
+                company_id, done, tier = claimed
                 budget_left -= 1
                 run = Attempt(
                     candidate_id=candidate_id,
@@ -2085,6 +2230,7 @@ async def _enrich_batch(
                     mode="attempt" if attempts else "stir",
                     attempt=done + 1 if attempts else None,
                     steps=STEPS if attempts else ("E4",),
+                    cold=tier == "cold",
                     planned_state=state,
                 )
                 try:
@@ -2218,8 +2364,13 @@ async def enrich_job(
 ) -> dict[str, Any]:
     """The worker's ``enrich`` slot (04 §0: every 10 min 07:00–22:00, ≤ 30
     candidates); counts logged and returned (ids and counts only)."""
+    # Imported here: the finder is written against this module's types.
+    from clientscrapper.services.serp_finder import finders
+
     report = await enrich_batch(
-        Tools(fetcher=fetcher), now=now or datetime.now(settings.tz), limit=limit
+        Tools(fetcher=fetcher, finders=finders()),
+        now=now or datetime.now(settings.tz),
+        limit=limit,
     )
     counts = report.as_dict()
     log.info("enrich_job", extra={"counts": counts})
@@ -2244,5 +2395,6 @@ __all__ = [
     "merged_sectors",
     "next_attempt_at",
     "reask_handoffs",
+    "sweep_parked",
     "tomorrow_morning",
 ]

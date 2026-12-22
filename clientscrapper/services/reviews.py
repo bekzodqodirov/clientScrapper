@@ -439,7 +439,7 @@ async def _push(
     # the tap's locks: under 60 it is held instead (the card's own route,
     # cards.set_aside's), and the card says so.
     live = await candidates.rescore(session, candidate, now=now)
-    if live.total < scoring.HOT_MIN:
+    if live.total < candidates.card_floor(candidate.score_breakdown):
         if not await close_card(
             session, review.id, REFUSED_NOTE + "score_low", states=("asked",)
         ):

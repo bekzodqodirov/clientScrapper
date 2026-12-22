@@ -1,6 +1,6 @@
 """Run one collector now — the run its cron would make (06 §3.3).
 
-    make collect SOURCE=directories|exhibitors [FULL=1]
+    make collect SOURCE=serp_layer|directories|exhibitors [FULL=1]
     python -m clientscrapper.worker.main collect <slot> [<variant>]
 
 ``SOURCE`` is a slot of the worker's ``JOB_TABLE`` (``worker/main.py``) whose

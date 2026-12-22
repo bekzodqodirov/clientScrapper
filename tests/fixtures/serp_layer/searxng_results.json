@@ -1,0 +1,61 @@
+{
+ "query": "q",
+ "results": [
+  {
+   "url": "https://namuna-tekstil.example.uz/katalog",
+   "title": "Ткани <strong>оптом</strong> &amp; фурнитура",
+   "content": "Импорт из Китая",
+   "engine": "duckduckgo",
+   "engines": [
+    "duckduckgo"
+   ],
+   "category": "general"
+  },
+  {
+   "url": "https://t.me/namuna_optom/152",
+   "title": "Namuna optom",
+   "content": "Ulgurji savdo",
+   "engine": "duckduckgo",
+   "engines": [
+    "duckduckgo"
+   ],
+   "category": "general"
+  },
+  {
+   "url": "https://www.instagram.com/namuna.tekstil/",
+   "title": "Namuna",
+   "content": "…",
+   "engine": "duckduckgo",
+   "engines": [
+    "duckduckgo"
+   ],
+   "category": "general"
+  },
+  {
+   "url": "https://goldenpages.uz/company/?Id=1",
+   "title": "Namuna",
+   "content": "…",
+   "engine": "duckduckgo",
+   "engines": [
+    "duckduckgo"
+   ],
+   "category": "general"
+  },
+  {
+   "url": "https://boshqa.example.com/",
+   "title": "Другая фирма",
+   "content": "Москва",
+   "engine": "duckduckgo",
+   "engines": [
+    "duckduckgo"
+   ],
+   "category": "general"
+  }
+ ],
+ "unresponsive_engines": [
+  [
+   "brave",
+   "too many requests"
+  ]
+ ]
+}

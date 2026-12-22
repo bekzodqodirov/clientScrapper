@@ -332,7 +332,7 @@ async def test_a_masked_directory_firm_is_enriched_registered_and_carded(
         await session.scalars(
             sa.select(Company)
             .join(LeadCandidate, LeadCandidate.company_id == Company.id)
-            .where(LeadCandidate.state == "enriching")
+            .where(LeadCandidate.state == "enriching", LeadCandidate.tier == "warm")
             .execution_options(populate_existing=True)
         )
     )
@@ -340,7 +340,8 @@ async def test_a_masked_directory_firm_is_enriched_registered_and_carded(
         f.id for f in walked
     }
     report = await enrich_at(tmp_path, due, registry_routes(ASM))
-    assert report.attempts == len(walked)
+    # Warm firms first; the fresh exhibitors fill what the run has left.
+    assert report.attempts == enrich.ENRICH_LIMIT
 
     # E0 → E4 in the chain's order; E4′ (no STIR, a name and a city) hits;
     # the director's phone is a usable phone and the score passes 60: S1.
@@ -408,10 +409,17 @@ async def test_an_exhibitor_firm_is_held_and_the_owner_s_stir_lets_the_registry_
             )
         )
     )
-    # Every exhibitor-only firm scores cold and is held: enrichment runs on
-    # warm candidates only (04 §3), and none has a city for E4′ to agree on.
-    assert exhibitors and {(c.state, c.tier) for c in exhibitors} == {("hold", "cold")}
-    assert all(c.next_enrich_at is None for c in exhibitors)
+    # Every exhibitor-only firm scores cold; one of a show within 90 days gets
+    # one enrichment attempt (04 open question 27 b), an older one is held.
+    assert exhibitors and {c.tier for c in exhibitors} == {"cold"}
+    assert {c.state for c in exhibitors} <= {"hold", "enriching"}
+    # Nothing on the free steps finds it (no site, no channel, and no city for
+    # E4′ to agree on): one look, then held as before.
+    for _ in range(len(exhibitors) // enrich.ENRICH_LIMIT + 2):
+        await enrich_at(tmp_path, NOW + enrich.SCHEDULE[0], registry_routes("-"))
+    for c in exhibitors:
+        await session.refresh(c)
+    assert {c.state for c in exhibitors} == {"hold"}
 
     advantex_id = await session.scalar(
         sa.select(CompanyId.company_id).where(
@@ -433,12 +441,18 @@ async def test_an_exhibitor_firm_is_held_and_the_owner_s_stir_lets_the_registry_
     assert nega.startswith("NEGA TOPILDI: Koʻrgazma · 10.09.2026 · «CAITME 2026 · ")
 
     # The owner's /stir (06 §1.2): E4 by STIR re-runs on the held candidate.
-    result = await owner.set_stir(session, cand.id, RECORDED_STIR, now=NOW)
+    later = NOW + timedelta(days=2)
+    attempts_before = cand.enrich_attempts
+    result = await owner.set_stir(session, cand.id, RECORDED_STIR, now=later)
     await session.commit()
     assert result.outcome == "written"
-    report = await enrich_at(tmp_path, NOW + timedelta(minutes=10), registry_routes("-"))
-    assert (report.reruns, report.attempts) == (1, 0)
+    report = await enrich_at(
+        tmp_path, later + timedelta(minutes=10), registry_routes("-")
+    )
+    assert report.reruns == 1
     cand = await candidate_of(session, advantex)
+    # The re-run is the owner's, never one of the firm's own attempts.
+    assert cand.enrich_attempts == attempts_before
     assert ("E4", "hit") in trail(cand)
     advantex = await session.get(Company, advantex_id, populate_existing=True)
     assert advantex is not None

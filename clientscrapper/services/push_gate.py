@@ -104,7 +104,6 @@ from clientscrapper.services.suppression import CLIENT_KINDS, Hit
 
 log = logging.getLogger(__name__)
 
-MIN_SCORE: Final = scoring.HOT_MIN
 MAX_ATTEMPTS: Final = 3
 # Between push_log attempts (05 §B.1's two-level scheme; the HTTP tries inside
 # one attempt are with_backoff's, T-28).
@@ -704,7 +703,9 @@ async def evaluate(
         if problems:
             refuse(Refusal(11, "payload", detail=";".join(problems)))
     # 13. the score at push time.
-    if candidate.score is None or candidate.score < MIN_SCORE:
+    if candidate.score is None or candidate.score < candidates.card_floor(
+        candidate.score_breakdown
+    ):
         refuse(Refusal(13, "score_low"))
     plan.refusals.sort(key=lambda r: r.check)
     return plan
@@ -934,7 +935,6 @@ __all__ = [
     "LOCK_TRIES",
     "MASUL_PREFIX",
     "MAX_ATTEMPTS",
-    "MIN_SCORE",
     "NOTE_MAX",
     "REFUSAL_UZ",
     "SOURCE_CAP",

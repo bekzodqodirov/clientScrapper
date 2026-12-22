@@ -2,7 +2,8 @@
 .env
 secrets/
 data/
-searxng/
+searxng/*
+!searxng/settings.yml
 
 # Local tooling
 .venv/
