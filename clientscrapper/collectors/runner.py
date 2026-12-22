@@ -639,6 +639,9 @@ async def _skip(
 @dataclass(slots=True)
 class _Watch:
     paused: bool = False
+    # The run is over: the watch stops at its next tick even if the driver
+    # lost its cancellation (``_stop``).
+    ended: bool = False
 
 
 async def _watch_run(
@@ -657,7 +660,7 @@ async def _watch_run(
     Cancelled when the run ends; a failed step is a log line and the next
     tick tries again."""
     written = (-1, -1)
-    while True:
+    while not watch.ended:
         await asyncio.sleep(RUN_WATCH.total_seconds())
         stats = fetcher.stats
         counters = (stats.pages, stats.requests)
@@ -684,9 +687,13 @@ async def _watch_run(
             )
 
 
-async def _stop(task: asyncio.Future[None]) -> None:
+async def _stop(task: asyncio.Future[None], watch: _Watch) -> None:
     """Cancel the checkpoint and wait for it to let go of its session, so the
-    run's own final write is the last one on the row."""
+    run's own final write is the last one on the row. ``ended`` is set first:
+    a cancellation that lands while psycopg opens a connection can come back
+    as a ``ProgrammingError``, which the watch logs like any failed step — it
+    would then tick on, and this wait would never return."""
+    watch.ended = True
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError, Exception):
         await task
@@ -828,7 +835,7 @@ async def run_collector(
                 try:
                     observations = await collector.collect(session, budget)
                 finally:
-                    await _stop(checkpoint)
+                    await _stop(checkpoint, watch)
             except HostPaused:
                 observations, status, error = (
                     list(collector.found),
@@ -995,6 +1002,7 @@ async def run_collector(
             # refuses every later run until the stale margin. A fresh session,
             # shielded: this one may be mid-statement, and a second cancel must
             # not interrupt the close.
+            watch.ended = True
             checkpoint.cancel()
             cancelled = isinstance(exc, asyncio.CancelledError)
             error = CANCELLED if cancelled else type(exc).__name__
