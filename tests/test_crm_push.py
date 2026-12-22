@@ -979,7 +979,7 @@ async def test_a_score_that_fell_after_approval_goes_back_to_review(world):
     assert world.posts() == 0
     c = await world.candidate(cand)
     assert c.state == "review"
-    assert c.score is not None and c.score < push_gate.MIN_SCORE
+    assert c.score is not None and c.score < scoring.HOT_MIN
     assert await owner_note(world.session, cand) == "Ball tushdi"
 
 

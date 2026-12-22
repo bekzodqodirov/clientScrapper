@@ -200,6 +200,10 @@ class Settings(BaseSettings):
     review_burst_max: int = Field(default=10, ge=1)
     review_daily_cap: int = Field(default=40, ge=0)
     review_expiry_hours: int = Field(default=72, ge=1)
+    # A warm company (40–59) with a usable phone reaches the owner as an
+    # «oʻrtacha ball» card from this score up, after one enrichment attempt;
+    # 0 = off, only hot companies (≥ 60) are ever asked about.
+    warm_card_min: int = Field(default=45, ge=0, le=60)
     digest_time: str = "09:00"
     quiet_hours: str = "21:00-08:00"
     alert_repeat_hours: int = Field(default=6, ge=1)

@@ -107,6 +107,7 @@ EXPECTED_ENV_KEYS: tuple[str, ...] = (
     "REVIEW_HOURS",
     "REVIEW_BURST_MAX",
     "REVIEW_DAILY_CAP",
+    "WARM_CARD_MIN",
     "REVIEW_EXPIRY_HOURS",
     "DIGEST_TIME",
     "QUIET_HOURS",

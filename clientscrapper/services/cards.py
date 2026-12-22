@@ -387,16 +387,32 @@ def verdict_lines(rv: ReviewView) -> list[str]:
     return lines
 
 
+def _floor(rv: ReviewView) -> int:
+    return candidates.card_floor(rv.candidate.breakdown)
+
+
+WARM_CARD_UZ: Final = "⚪️ Oʻrtacha ball — mijoz boʻlishi mumkin, belgilari toʻliq emas"
+
+
+def _warm_line(rv: ReviewView) -> str:
+    """Line 2 of a card shown under 60: the owner must see that this one is
+    not a hot lead before he presses ✅."""
+    warm = _floor(rv) < scoring.HOT_MIN and rv.candidate.score < scoring.HOT_MIN
+    return WARM_CARD_UZ if warm else ""
+
+
 def _score_fell(rv: ReviewView) -> bool:
     """04 §7 item 13 before the owner is asked: a card whose live total is
-    under 60 is not shown — its ✅ could only be refused at the push and the
+    under its floor (60, or ``WARM_CARD_MIN`` for a warm card:
+    ``candidates.card_floor``) is not shown — its ✅ could only be refused at
+    the push and the
     candidate sent back to a new card that offers ✅ again (the «Ball
     tushdi» loop). ``set_aside`` routes it (``hold`` for
     ``CARD_REFUSED_HOLD``, then the score job by its tier). A card a push
     refusal sent back («⚠️ Ball tushdi» on line 2) is still shown — it is
     how the owner learns his ✅ did not go — and its ✅ is the tap's own
     check (``reviews._push``)."""
-    if rv.live_score is None or rv.live_score >= scoring.HOT_MIN:
+    if rv.live_score is None or rv.live_score >= _floor(rv):
         return False
     return not refusal_note(rv.note)
 
@@ -433,6 +449,7 @@ def render_review(rv: ReviewView, *, answered: bool = False) -> Card:
     lines = [
         f"🆕 Nomzod · {c.score}/100 · {esc(segment_label(rv.segment))}",
         f"⚠️ {esc(note)}" if note else "",
+        _warm_line(rv),
         _company_line(c),
         goods,
         (f"📐 Hajm: {esc(volume)}" + (f" — {esc(said)}" if said else ""))

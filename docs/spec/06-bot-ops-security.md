@@ -236,6 +236,7 @@ As built (T-20, wave 4): the patterns read ASCII digits only (`[0-9]`; `\d` also
 | `REVIEW_HOURS` | `09:00-18:00` Mon–Sat | `review_cards_job` sends only inside; `pending` rows wait |
 | `REVIEW_BURST_MAX` | 10 | cards per job run (the job runs every 2 min inside `REVIEW_HOURS`; most runs find nothing to send) |
 | `REVIEW_DAILY_CAP` | 40 | `asked` rows per Tashkent day; beyond it the digest says «Navbatda N ta» |
+| `WARM_CARD_MIN` | 45 | a warm company (40–59) with a usable phone is carded from this score up, after one enrichment attempt, marked «Oʻrtacha ball»; 0 = off |
 | `REVIEW_EXPIRY_HOURS` | 72 | `expires_at` |
 | `QUIET_HOURS` | `21:00-08:00` | warnings and the recovery line are held (first tick after quiet hours says them); **critical** problems (§4.2) are said at any hour; cards never go out in quiet hours |
 | `DIGEST_TIME` | `09:00` | must lie inside `REVIEW_HOURS` and outside `QUIET_HOURS` (Settings validator, MIYA `MORNING_BRIEF_TIME` shape) |
@@ -539,6 +540,7 @@ AUTO_APPROVE=false
 REVIEW_HOURS=09:00-18:00
 REVIEW_BURST_MAX=10
 REVIEW_DAILY_CAP=40
+WARM_CARD_MIN=45
 REVIEW_EXPIRY_HOURS=72
 DIGEST_TIME=09:00
 QUIET_HOURS=21:00-08:00

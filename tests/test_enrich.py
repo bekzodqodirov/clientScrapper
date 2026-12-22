@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextlib
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -387,7 +388,10 @@ async def test_s4_a_contact_with_no_telegram_username_is_no_handoff(session, tmp
     assert (cand.state, cand.hold_until) == ("hold", None)
 
 
-async def test_s4_a_phone_but_under_60_after_the_third_holds(session, tmp_path):
+async def test_s4_warm_cards_off_a_phone_but_under_60_after_the_third_holds(
+    session, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(settings, "warm_card_min", 0)
     company = await firm(session)
     await signal(session, company)
     await contact(session, company, phone(41))
@@ -397,6 +401,100 @@ async def test_s4_a_phone_but_under_60_after_the_third_holds(session, tmp_path):
         await w.run()
     cand = await reload(session, cand)
     assert (cand.state, cand.hold_until, cand.enrich_attempts) == ("hold", None, 3)
+
+
+async def test_a_warm_firm_with_a_phone_is_carded_after_one_look(session, tmp_path):
+    """The owner sees a 45–59 firm a manager can ring, marked as a warm card,
+    instead of three attempts and a silent hold."""
+    company = await firm(session)
+    await signal(session, company)
+    await contact(session, company, phone(47))
+    cand = await enriching(session, company, score=56)
+    await session.commit()
+    async with world(tmp_path) as w:
+        await w.run()
+    cand = await reload(session, cand)
+    assert (cand.state, cand.tier, cand.enrich_attempts) == ("review", "warm", 1)
+    assert cand.score_breakdown["gates"]["warm_card"] is True
+    assert candidates.card_floor(cand.score_breakdown) == 45 <= cand.score < 60
+
+
+async def test_a_warm_firm_under_the_floor_keeps_its_attempts(
+    session, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(settings, "warm_card_min", 59)
+    company = await firm(session)
+    await signal(session, company)
+    await contact(session, company, phone(48))
+    cand = await enriching(session, company, score=50)
+    await session.commit()
+    async with world(tmp_path) as w:
+        await w.run()
+    cand = await reload(session, cand)
+    assert (cand.state, cand.enrich_attempts) == ("enriching", 1)
+    assert "warm_card" not in (cand.score_breakdown.get("gates") or {})
+
+
+async def test_the_parked_backlog_is_judged_once_and_carded(session, tmp_path):
+    """Rows today's rules would not park (held with no timer before them) are
+    carded without a request; one the owner was already asked about, one with
+    a timer and one with no phone stay."""
+
+    async def parked(n: int | None, **fields: Any) -> LeadCandidate:
+        company = await firm(session, name=f"NAMUNA PARK {uuid.uuid4().hex[:6]}")
+        await signal(session, company)
+        if n is not None:
+            await contact(session, company, phone(n))
+        return await enriching(
+            session, company, attempts=3, state="hold", due=None, score=50, **fields
+        )
+
+    due = await parked(51)
+    asked = await parked(52)
+    session.add(LeadReview(candidate_id=asked.id, kind="owner", state="expired"))
+    timed = await parked(53, hold_until=NOW + timedelta(days=5))
+    mute = await parked(None)
+    await session.commit()
+    assert await enrich.sweep_parked(SessionLocal, now=NOW) == {"review": 1}
+    assert await enrich.sweep_parked(SessionLocal, now=NOW) == {}
+    assert (await reload(session, due)).state == "review"
+    for held in (asked, timed, mute):
+        assert (await reload(session, held)).state == "hold"
+    mute = await reload(session, mute)
+    assert mute.score_breakdown["gates"]["parked_judged"]
+    # A new signal of its company puts it before the sweep again.
+    company = await session.get(Company, mute.company_id)
+    company.last_signal_at = NOW + timedelta(minutes=5)
+    await contact(session, company, phone(54))
+    await session.commit()
+    later = NOW + timedelta(minutes=10)
+    assert await enrich.sweep_parked(SessionLocal, now=later) == {"review": 1}
+
+
+async def test_a_cold_firms_look_costs_nothing(session, tmp_path):
+    """The one look a fresh exhibitor gets under 40 asks the free finders and
+    no other: money goes to firms the owner may see."""
+    await set_source(session, "serp_layer", enabled=True)
+    company = await firm(session, "Namuna Koʻrgazma Savdo")
+    await signal(session, company)
+    cand = await enriching(session, company, score=25)
+    cand.tier = "cold"
+    await session.commit()
+
+    class Free(FakeFinder):
+        async def find(self, query, *, fetcher, budget):
+            assert query.free_only
+            self.calls += 1
+            return []
+
+    paid, free = FakeFinder(Decimal("0.005")), Free(Decimal(0), key="free")
+    async with world(tmp_path, brave_ok(), finders=[paid, free]) as w:
+        await w.run()
+    assert (paid.calls, free.calls) == (0, 1)
+    assert w.urls("api.search.brave.com") == []
+    cand = await reload(session, cand)
+    e5 = [e for e in cand.score_breakdown["enrichment"] if e["step"] == "E5"]
+    assert [e["result"] for e in e5] == ["skipped:cold", "ok"]
 
 
 # --- S2: excluded on the way ------------------------------------------------------------
