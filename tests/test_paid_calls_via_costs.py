@@ -33,14 +33,22 @@ module). A function that merely calls ``ask`` somewhere does not guard a
 request it makes beside it. A paid site at module level, or in a function
 that a module-level table can reach, is a door from anywhere and fails.
 
+The Fetcher has the other door (03 §1.1): a request that carries
+``paid=PaidCall(...)``, written out at the request itself. ``Fetcher`` sends
+such a request only through its cost gate and refuses it without one
+(``UnmeteredCall``), and every gate the package binds is ``costs.ask``
+(tests/collectors/test_http.py, test_cost_gate.py). Only the URL of that very
+request is behind the door, and only for ``services.http.PaidCall``.
+
 ``obey_robots=False`` is allowed only at documented JSON APIs with a key
 (03 §1.1: Brave, Yandex, Places, 2GIS, hh, Graph, Apify): in an allow-listed
 module, in a function that names such an API's URL. Fetcher itself
-(services/http.py) passes the flag through and is exempt.
+(services/http.py) passes the flag through and is exempt. The operator's own
+SearXNG (``settings.searxng_url``) is the one other host, in services/serp.py
+only; Fetcher checks the host itself (``own_search_host``).
 
-The model modules, the SERP client and the paid collectors do not exist
-yet; the self-test below plants each shape so the guard is proven now and
-holds the day they land.
+The paid collectors do not exist yet; the self-test below plants each shape so
+the guard is proven now and holds the day they land.
 """
 
 from __future__ import annotations
@@ -50,6 +58,8 @@ import inspect
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+
+import pytest
 
 from clientscrapper.services import costs
 from tests.ast_tools import (
@@ -100,6 +110,10 @@ ROBOTS_MODULES = URL_MODULES | {"collectors/hh_vacancies.py"}
 FETCHER = "services/http.py"
 # The fixture recorder skips robots.txt exactly where Fetcher would let it
 # (tests/collectors/test_http.py pins the expression).
+HTTP = "clientscrapper.services.http"
+PAID_CALL = (HTTP, "PaidCall")
+SERP = "services/serp.py"
+OWN_SEARCH = ["settings", "searxng_url"]
 RECORDER = "tools/record_fixture.py"
 RECORDER_OPTOUT = "host_of(url) not in ROBOTS_OPTOUT_HOSTS"
 
@@ -391,7 +405,48 @@ def doors(m: Module) -> set[int]:
         for kw in ask_call.keywords:
             if kw.arg == "call":
                 inside.update(id(n) for n in ast.walk(kw.value))
+    return inside | _metered_urls(m)
+
+
+def _metered_urls(m: Module) -> set[int]:
+    """Ids of every node of the URL of a Fetcher request that declares its
+    ``PaidCall`` on the spot: Fetcher sends it through ``costs.ask`` only."""
+    names = {
+        i.alias
+        for i in imports(m.tree, module=m.dotted)
+        if (i.module, i.name) == PAID_CALL
+    }
+    inside: set[int] = set()
+    for node in ast.walk(m.tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("get", "post_json")
+            and node.args
+        ):
+            continue
+        for kw in node.keywords:
+            made = kw.value
+            if (
+                kw.arg == "paid"
+                and isinstance(made, ast.Call)
+                and isinstance(made.func, ast.Name)
+                and made.func.id in names
+            ):
+                inside.update(id(n) for n in ast.walk(node.args[0]))
     return inside
+
+
+def _own_search(m: Module, call: ast.Call) -> bool:
+    """A request to the operator's own SearXNG, from the SERP client."""
+    return (
+        m.rel == SERP
+        and bool(call.args)
+        and any(
+            isinstance(n, ast.Attribute) and attr_chain(n) == OWN_SEARCH
+            for n in ast.walk(call.args[0])
+        )
+    )
 
 
 def _reached_through_a_door(
@@ -463,6 +518,8 @@ def offences(mods: list[Module]) -> list[str]:
                 if kw.arg != "obey_robots" or keeps:
                     continue
                 if m.rel == RECORDER and ast.unparse(kw.value) == RECORDER_OPTOUT:
+                    continue
+                if _own_search(m, node):
                     continue
                 function = _where(m, node)
                 name = function.name if function else "<module>"
@@ -791,3 +848,44 @@ def test_the_detector_catches_each_shape():
         'RPS = {"api.apify.com": 1.0}\n'
     )
     assert found("services/http.py", prose) == []
+
+
+METERED = "from clientscrapper.services.http import PaidCall\n"
+BRAVE = "https://api.search.brave.com/res/v1/web/search"
+
+
+def test_a_request_that_declares_its_paid_call_is_behind_the_fetchers_gate():
+    ok = f"async def look(f, p):\n    return await f.get({BRAVE!r}, paid=PaidCall(p))\n"
+    assert offences(_mods({SERP: METERED + ok})) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # no PaidCall, a blank one, one handed in from elsewhere, a namesake
+        METERED + f"async def look(f):\n    return await f.get({BRAVE!r})\n",
+        METERED + f"async def look(f):\n    return await f.get({BRAVE!r}, paid=None)\n",
+        METERED + f"async def look(f, p):\n    return await f.get({BRAVE!r}, paid=p)\n",
+        f"async def look(f, p):\n    return await f.get({BRAVE!r}, paid=PaidCall(p))\n",
+        # a second request beside the metered one
+        METERED + "async def look(f, p):\n"
+        f"    await f.get('https://a.uz', paid=PaidCall(p))\n"
+        f"    return await f.get({BRAVE!r})\n",
+    ],
+)
+def test_nothing_else_passes_for_a_metered_request(source):
+    (only,) = offences(_mods({SERP: source}))
+    assert only.startswith(f"{SERP}:look:") and only.endswith(NO_ASK)
+
+
+def test_only_the_serp_client_may_skip_robots_and_only_at_its_own_searxng():
+    def page(url: str) -> str:
+        return (
+            f"async def page(f, url):\n    return await f.get({url}, obey_robots=False)\n"
+        )
+
+    own = page("settings.searxng_url + '/search'")
+    assert offences(_mods({SERP: own})) == []
+    olx = "collectors/olx_business.py"
+    assert offences(_mods({olx: own})) == [f"{olx}:page: {OFF_API}"]
+    assert offences(_mods({SERP: page("url")})) == [f"{SERP}:page: {OFF_API}"]

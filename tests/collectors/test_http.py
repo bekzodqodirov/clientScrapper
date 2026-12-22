@@ -169,6 +169,30 @@ async def test_the_apis_and_our_own_erp_keep_their_own_pace(clock, monkeypatch):
     assert "api.hh.ru" in fetcher.unpaced
 
 
+async def test_our_own_searxng_is_not_a_site_we_read(clock, monkeypatch):
+    """Its shipped robots.txt closes /search to strangers; we are the operator.
+    Any other host keeps the rule, and so does this one once it is unset."""
+    own = "http://searxng:8080"
+    monkeypatch.setattr(http.settings, "searxng_url", own)
+    site = Site(clock, {f"{own}/search": httpx.Response(200, json={"results": []})})
+    fetcher = fetcher_for(site)
+    got = await fetcher.get(
+        f"{own}/search", source="search_searxng", budget=budget(), obey_robots=False
+    )
+    assert got.status == 200 and site.paths() == ["/search"]
+    assert "searxng" in http.unpaced_hosts()
+    with pytest.raises(RobotsOptOutRefused):
+        await fetcher.get(
+            f"{EX}/a", source="directories", budget=budget(), obey_robots=False
+        )
+    monkeypatch.setattr(http.settings, "searxng_url", "")
+    assert http.own_search_host() is None
+    with pytest.raises(RobotsOptOutRefused):
+        await fetcher.get(
+            f"{own}/search", source="search_searxng", budget=budget(), obey_robots=False
+        )
+
+
 async def test_two_hosts_interleave(clock):
     other = "https://catalog.namuna.example.uz"
     site = site_with(

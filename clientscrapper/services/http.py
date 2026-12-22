@@ -152,11 +152,26 @@ METERED_HOSTS: Final = frozenset(
 SITE_MAX_RPS: Final = 0.1
 
 
+def own_search_host() -> str | None:
+    """The host of the operator's own SearXNG (``SEARXNG_URL``), None when it
+    is blank. It is a container of this deployment, not a site we read, and
+    SearXNG ships a robots.txt that disallows ``/search``: the operator asks
+    its own instance (03 §2.1)."""
+    host = urlsplit(settings.searxng_url).hostname if settings.searxng_url else None
+    return host.lower() if host else None
+
+
+def _robots_optional(host: str) -> bool:
+    return host in ROBOTS_OPTOUT_HOSTS or host == own_search_host()
+
+
 def unpaced_hosts() -> frozenset[str]:
     """The hosts SITE_MAX_RPS leaves at their own pace, as pace keys (with
-    and without ``www.`` alike): the documented APIs and the ERP."""
+    and without ``www.`` alike): the documented APIs, the ERP and our own
+    SearXNG."""
     crm = urlsplit(settings.crm_base_url).hostname
-    hosts = ROBOTS_OPTOUT_HOSTS | ({crm.lower()} if crm else frozenset())
+    own = own_search_host()
+    hosts = ROBOTS_OPTOUT_HOSTS | {h.lower() for h in (crm, own) if h}
     return frozenset(pace_key(h) for h in hosts)
 
 
@@ -686,7 +701,7 @@ class Fetcher:
         if not host:
             raise ValueError("a fetch needs an absolute http(s) url")
         extra = self._extra_headers(headers)
-        if not obey_robots and host not in ROBOTS_OPTOUT_HOSTS:
+        if not obey_robots and not _robots_optional(host):
             raise RobotsOptOutRefused(f"robots.txt applies to {host}")
         if host in METERED_HOSTS and paid is None:
             raise UnmeteredCall(f"{host} is metered: declare a PaidCall")

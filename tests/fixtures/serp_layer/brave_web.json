@@ -1,0 +1,44 @@
+{
+ "type": "search",
+ "query": {
+  "original": "q"
+ },
+ "web": {
+  "type": "search",
+  "results": [
+   {
+    "type": "search_result",
+    "title": "Ткани <strong>оптом</strong> &amp; фурнитура",
+    "url": "https://namuna-tekstil.example.uz/katalog",
+    "description": "Импорт из Китая"
+   },
+   {
+    "type": "search_result",
+    "title": "Namuna optom",
+    "url": "https://t.me/namuna_optom/152",
+    "description": "Ulgurji savdo"
+   },
+   {
+    "type": "search_result",
+    "title": "Namuna",
+    "url": "https://www.instagram.com/namuna.tekstil/",
+    "description": "…"
+   },
+   {
+    "type": "search_result",
+    "title": "Namuna",
+    "url": "https://goldenpages.uz/company/?Id=1",
+    "description": "…"
+   },
+   {
+    "type": "search_result",
+    "title": "Другая фирма",
+    "url": "https://boshqa.example.com/",
+    "description": "Москва"
+   },
+   {
+    "title": "no url"
+   }
+  ]
+ }
+}

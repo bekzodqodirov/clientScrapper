@@ -91,11 +91,14 @@ services:
     environment: { TZ: "${TIMEZONE:-Asia/Tashkent}", LIVE: "1" }
     command: ["python", "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "-m", "live and not quarterly", "tests/live"]
   searxng:                         # optional: docker compose --profile searxng up -d
-    image: searxng/searxng:2026.10.1      # UNVERIFIED tag — pin the current one on day 1
+    image: searxng/searxng:2026.12.22-3d7dbb6a3
     profiles: ["searxng"]
     restart: unless-stopped
     mem_limit: 512m
     logging: *log
-    volumes: [ "./searxng:/etc/searxng:ro" ]   # settings.yml: json format on, limiter off, engines duckduckgo,startpage,mojeek,brave; Google/Bing disabled (03 §2.1)
+    volumes: [ "./searxng:/etc/searxng:ro" ]   # settings.yml: json format on, limiter off, engines duckduckgo,brave (03 §2.1)
+    environment:
+      GRANIAN_HOST: 0.0.0.0        # its default is IPv6, and it exits on a host without it
+      SEARXNG_SECRET: no-public-port  # signs image-proxy links, which are off; the default one is refused
     # no ports: reachable only as http://searxng:8080 inside the compose network
 volumes: { db_data: {} }

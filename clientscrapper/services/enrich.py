@@ -2364,8 +2364,13 @@ async def enrich_job(
 ) -> dict[str, Any]:
     """The worker's ``enrich`` slot (04 §0: every 10 min 07:00–22:00, ≤ 30
     candidates); counts logged and returned (ids and counts only)."""
+    # Imported here: the finder is written against this module's types.
+    from clientscrapper.services.serp_finder import finders
+
     report = await enrich_batch(
-        Tools(fetcher=fetcher), now=now or datetime.now(settings.tz), limit=limit
+        Tools(fetcher=fetcher, finders=finders()),
+        now=now or datetime.now(settings.tz),
+        limit=limit,
     )
     counts = report.as_dict()
     log.info("enrich_job", extra={"counts": counts})

@@ -63,7 +63,7 @@ from tests.test_uz_text import problems
 
 TZ = ZoneInfo("Asia/Tashkent")
 NOW = datetime(2026, 11, 12, 15, 0, tzinfo=TZ)  # a Thursday, not a full night
-ALLOWED = "directories, exhibitors"
+ALLOWED = "serp_layer, directories, exhibitors"
 SWITCHED = (
     "directories",
     "directories_goldenpages",
@@ -107,7 +107,7 @@ async def _noop() -> None:
 
 def test_make_collect_takes_the_tables_built_collectors_and_nothing_else():
     table = worker.job_table()
-    assert collect.allowed(table) == ("directories", "exhibitors")
+    assert collect.allowed(table) == ("serp_layer", "directories", "exhibitors")
     offered = collect.allowed(table)
     for slot in table:
         if collect.is_collector(slot) and slot.primary:
@@ -124,14 +124,18 @@ def test_make_collect_takes_the_tables_built_collectors_and_nothing_else():
             assert decided == 1, slot
     # Derived, not listed: a slot a later task fills is offered that day.
     filled = tuple(replace(s, job=_noop) if s.id == "hh_vacancies" else s for s in table)
-    assert collect.allowed(filled) == ("directories", "hh_vacancies", "exhibitors")
+    assert collect.allowed(filled) == (
+        "serp_layer",
+        "directories",
+        "hh_vacancies",
+        "exhibitors",
+    )
     assert collect.choose("hh_vacancies", table=filled) == next(
         s for s in filled if s.id == "hh_vacancies"
     )
     # A variant a later task fills is not run by hand until it is named.
     night = tuple(
-        replace(s, job=_noop) if s.id in ("serp_layer", "serp_layer_night") else s
-        for s in table
+        replace(s, job=_noop) if s.id == "serp_layer_night" else s for s in table
     )
     assert collect.allowed(night) == ("serp_layer", "directories", "exhibitors")
     assert collect.choose("serp_layer_night", table=night) == collect.Refused(

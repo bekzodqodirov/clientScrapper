@@ -131,6 +131,10 @@ files = [
     "clientscrapper/tools/purge.py",
     # T-32
     "clientscrapper/collectors/exhibitors.py",
+    "clientscrapper/collectors/serp_layer.py",
+    "clientscrapper/collectors/serp_templates.py",
+    "clientscrapper/services/serp.py",
+    "clientscrapper/services/serp_finder.py",
     "clientscrapper/collectors/brands.py",
     # T-24
     "clientscrapper/services/markup.py",
