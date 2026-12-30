@@ -84,7 +84,13 @@ from clientscrapper.services.normalise import (
     trade_word,
 )
 from clientscrapper.services.prompts import CLASSIFY_PROMPT_VERSION, CLASSIFY_SYSTEM
-from clientscrapper.services.pseudonyms import TOKEN_RE, Pseudonymised, pseudonymise
+from clientscrapper.services.pseudonyms import (
+    TOKEN_RE,
+    Pseudonymised,
+    UnmaskedPayload,
+    pseudonymise,
+    unmasked,
+)
 from clientscrapper.services.schemas import ImportSignal
 
 log = logging.getLogger(__name__)
@@ -156,6 +162,7 @@ class ClassifyReport:
     waiting: int = 0
     given_up: int = 0
     skipped: int = 0
+    unmasked: int = 0
     refused: int = 0
     capped: int = 0
 
@@ -168,6 +175,7 @@ class ClassifyReport:
             "waiting": self.waiting,
             "given_up": self.given_up,
             "skipped": self.skipped,
+            "unmasked": self.unmasked,
             "refused": self.refused,
             "capped": self.capped,
         }
@@ -213,6 +221,16 @@ def clip_masked(text: str, limit: int) -> str:
     return _PARTIAL_TOKEN.sub("", cut).rstrip()
 
 
+def _closed(part: str) -> str:
+    """``part`` fit to stand before the next line of the request. A bio that
+    ends in a bare label («Instagram:», «tg:») would have the next line's own
+    word read as the handle after it, and the whole request refused as
+    unmasked; a «;» after the label ends it."""
+    if unmasked(f"{part}\nTEXT: ") and not unmasked(part):
+        return f"{part.rstrip()} ;"
+    return part
+
+
 def user_content(
     *,
     chat_type: str,
@@ -238,7 +256,7 @@ def user_content(
     lines = (
         f"SOURCE: {source}",
         f"DATE: {date}",
-        f"SENDER_BIO: {told.text or NO_VALUE}",
+        f"SENDER_BIO: {_closed(told.text) or NO_VALUE}",
         f"TEXT: {clip_masked(said.text, TEXT_MAX)}",
     )
     content = "\n".join(lines)
@@ -528,18 +546,30 @@ async def classify_message(
             signal, excerpt=proof.excerpt, text=text, reverse=user.reverse
         )
 
-    result = await extraction.call(
-        session,
-        op=OP,
-        schema=ImportSignal,
-        system=CLASSIFY_SYSTEM,
-        user=user,
-        now=now,
-        company_id=obs.company_id,
-        evidence_ids=[proof.id],
-        prompt_version=CLASSIFY_PROMPT_VERSION,
-        validate=validate,
-    )
+    try:
+        result = await extraction.call(
+            session,
+            op=OP,
+            schema=ImportSignal,
+            system=CLASSIFY_SYSTEM,
+            user=user,
+            now=now,
+            company_id=obs.company_id,
+            evidence_ids=[proof.id],
+            prompt_version=CLASSIFY_PROMPT_VERSION,
+            validate=validate,
+        )
+    except UnmaskedPayload as exc:
+        # Raised before anything was written or sent, and it would be raised
+        # again: the oldest message is claimed first, so one left waiting here
+        # stops every message behind it (production, 2026-12: 5,200 runs).
+        log.error(
+            "a message's request is not masked; never sent",
+            extra={"interaction_id": row.id, "pattern": exc.pattern},
+        )
+        await _done(session, row, now)
+        report.unmasked += 1
+        return "done"
     if result.refused:
         raise _Refused(result.error or "refused")
     if not result.final:
