@@ -305,7 +305,7 @@ async def test_a_run_keeps_dealers_and_reads_nobody_twice(
             sa.select(Observation).where(Observation.source_key == "brand_dealers")
         )
     )
-    assert len(pages) == 2 and {o.kind for o in pages} == {"dealer_page"}
+    assert len(pages) == 2 and {o.parsed["kind"] for o in pages} == {"dealer_page"}
     # The directory's card is its own row's, as its collector would write it.
     assert await session.scalar(
         sa.select(sa.func.count())
