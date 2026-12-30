@@ -94,8 +94,8 @@ class SerpLayer(Collector):
     async def collect(self, session: AsyncSession, budget: Budget) -> list[Observation]:
         now = self.started_at or datetime.now(settings.tz)
         client = SerpClient(self.fetcher, clock=lambda: now, caps=CAPS)
-        asked = await _recent(session, "queries", since=now - QUERY_REST)
-        sites = await _recent(session, "sites", since=now - SITE_REST)
+        asked = await recent(session, "queries", since=now - QUERY_REST)
+        sites = await recent(session, "sites", since=now - SITE_REST)
         known = {
             d
             for d in await session.scalars(
@@ -170,21 +170,9 @@ class SerpLayer(Collector):
         return pages
 
     async def _page(self, url: str, engine: Engine, budget: Budget) -> FetchResult | None:
-        """One site's failure costs that site; the budget stops the run."""
-        try:
-            got = await self.fetcher.get(url, source=engine, budget=budget)
-        except BudgetExhausted:
-            raise
-        except HostPaused as exc:
-            # Contained: the breaker of a stranger's site is not this run's
-            # failure (the runner fails a run on a host nobody contained).
-            self.site_blocks[exc.host] = exc
-            return None
-        except RobotsDisallowed:
-            return None
-        except Exception:
-            return None
-        return got if got.status == 200 else None
+        return await open_page(
+            self.fetcher, url, source=engine, budget=budget, blocks=self.site_blocks
+        )
 
     async def after_write(self, session: AsyncSession, placed: list[Placed]) -> None:
         now = self.started_at or datetime.now(settings.tz)
@@ -211,13 +199,44 @@ def _parse(got: FetchResult, engine: Engine) -> list[Observation]:
     )
 
 
-def _runs(since: datetime) -> tuple[sa.ColumnElement[bool], ...]:
+async def open_page(
+    fetcher: Fetcher,
+    url: str,
+    *,
+    source: str,
+    budget: Budget,
+    blocks: dict[str, HostPaused],
+) -> FetchResult | None:
+    """A stranger's page, or None. One site's failure costs that site; the
+    budget stops the run. ``blocks`` keeps a host's breaker: contained, so it
+    is not the run's failure (the runner fails a run on a host nobody
+    contained)."""
+    try:
+        got = await fetcher.get(url, source=source, budget=budget)
+    except BudgetExhausted:
+        raise
+    except HostPaused as exc:
+        blocks[exc.host] = exc
+        return None
+    except RobotsDisallowed:
+        return None
+    except Exception:
+        return None
+    return got if got.status == 200 else None
+
+
+def _runs(since: datetime, source: str = SOURCE) -> tuple[sa.ColumnElement[bool], ...]:
     # A failed run's list counts too: what it asked was answered and paid for.
-    return (CollectorRun.source_key == SOURCE, CollectorRun.started_at >= since)
+    return (CollectorRun.source_key == source, CollectorRun.started_at >= since)
 
 
-async def _recent(session: AsyncSession, name: str, *, since: datetime) -> set[str]:
-    rows = await session.scalars(sa.select(CollectorRun.meta[name]).where(*_runs(since)))
+async def recent(
+    session: AsyncSession, name: str, *, since: datetime, source: str = SOURCE
+) -> set[str]:
+    """What the source's runs since ``since`` listed under ``name``."""
+    rows = await session.scalars(
+        sa.select(CollectorRun.meta[name]).where(*_runs(since, source))
+    )
     return {str(v) for row in rows if isinstance(row, list) for v in row}
 
 

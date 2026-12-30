@@ -38,7 +38,7 @@ one ``kind="company"`` observation:
   ``china_origin`` for a China word, and ``competitor`` only through the
   cargo core — ``COMPETITOR_NAME_RE`` on the name and ``COMPETITOR_SELF_RE``
   on the page's own words (03 §1.4: every importer writes «yetkazib
-  beramiz»). ``brand_distributor`` needs T-34's brand table and is not
+  beramiz»). ``brand_distributor`` is ``brand_dealers``' (T-34), not
   emitted here.
 
 A page whose visible text is a few words over a script bundle is

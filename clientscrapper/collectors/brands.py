@@ -394,8 +394,10 @@ _APOSTROPHES: Final = re.compile(r"['ʻʼ’`]")
 # A dealer saying it is the brand's official one (T-34's rule: «official
 # regex within 200 chars»), in the directories' Russian, English and Uzbek.
 OFFICIAL_RE: Final = re.compile(
-    r"(?<!\w)(?:официальн\w*\s+(?:дистрибьютор|дилер|представител|партн[её]р)\w*|"
-    r"official\s+(?:distributor|dealer|partner|representative)s?|"
+    r"(?<!\w)(?:(?:официальн|эксклюзивн|авторизованн)\w*\s+"
+    r"(?:дистрибьютор|дилер|представител|партн[её]р)\w*|"
+    r"(?:official|exclusive|authori[sz]ed)\s+"
+    r"(?:distributor|dealer|partner|representative)s?|"
     r"rasmiy\s+(?:distribyutor|diler|vakil|hamkor)\w*)(?!\w)",
     re.I,
 )
