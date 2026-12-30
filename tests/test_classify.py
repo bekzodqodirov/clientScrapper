@@ -87,6 +87,7 @@ async def test_the_worked_example_is_classified_and_announced(
         "waiting": 0,
         "given_up": 0,
         "skipped": 0,
+        "unmasked": 0,
         "refused": 0,
         "capped": 0,
     }
