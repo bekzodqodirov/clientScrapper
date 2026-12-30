@@ -63,7 +63,8 @@ from tests.test_uz_text import problems
 
 TZ = ZoneInfo("Asia/Tashkent")
 NOW = datetime(2026, 11, 12, 15, 0, tzinfo=TZ)  # a Thursday, not a full night
-ALLOWED = "serp_layer, directories, exhibitors"
+OFFERED = ("serp_layer", "directories", "exhibitors", "brand_dealers")
+ALLOWED = "serp_layer, directories, exhibitors, brand_dealers"
 SWITCHED = (
     "directories",
     "directories_goldenpages",
@@ -107,7 +108,7 @@ async def _noop() -> None:
 
 def test_make_collect_takes_the_tables_built_collectors_and_nothing_else():
     table = worker.job_table()
-    assert collect.allowed(table) == ("serp_layer", "directories", "exhibitors")
+    assert collect.allowed(table) == OFFERED
     offered = collect.allowed(table)
     for slot in table:
         if collect.is_collector(slot) and slot.primary:
@@ -129,6 +130,7 @@ def test_make_collect_takes_the_tables_built_collectors_and_nothing_else():
         "directories",
         "hh_vacancies",
         "exhibitors",
+        "brand_dealers",
     )
     assert collect.choose("hh_vacancies", table=filled) == next(
         s for s in filled if s.id == "hh_vacancies"
@@ -137,10 +139,10 @@ def test_make_collect_takes_the_tables_built_collectors_and_nothing_else():
     night = tuple(
         replace(s, job=_noop) if s.id == "serp_layer_night" else s for s in table
     )
-    assert collect.allowed(night) == ("serp_layer", "directories", "exhibitors")
+    assert collect.allowed(night) == OFFERED
     assert collect.choose("serp_layer_night", table=night) == collect.Refused(
         "serp_layer_night qoʻlda ishga tushirilmaydi — u faqat oʻz jadvali boʻyicha "
-        "yuradi. Hozir mumkin: serp_layer, directories, exhibitors."
+        "yuradi. Hozir mumkin: serp_layer, directories, exhibitors, brand_dealers."
     )
 
 

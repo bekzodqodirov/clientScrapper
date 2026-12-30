@@ -39,8 +39,8 @@ Telegram accounts, 10:00–17:00 Tashkent (`docs/sotuv-playbook.md`).
 
 ### 1.1 Running a source now (`make collect`)
 
-`make collect SOURCE=directories` (or `SOURCE=exhibitors`, `SOURCE=serp_layer`) runs that collector once, now,
-instead of waiting for its cron (directories: Thursday 23:00; exhibitors: Monday 09:00; web search: daily 10:00 and 14:00). It
+`make collect SOURCE=directories` (or `SOURCE=exhibitors`, `SOURCE=serp_layer`, `SOURCE=brand_dealers`) runs that collector once, now,
+instead of waiting for its cron (directories: Thursday 23:00; exhibitors: Monday 09:00; web search: daily 10:00 and 14:00; brand dealers: the 1st–10th at 13:00). It
 is the run the scheduler makes — the worker's own job for that slot of `JOB_TABLE`, in a
 one-off container beside the running worker, which keeps its scheduler lock and its
 schedule: robots.txt, the per-host pace (one request per 10 s per site), the 403/429 breaker, the daily page budget,
@@ -53,7 +53,7 @@ of that source and the manual one never overlap either: whichever claims it firs
 other is told «… hozir yigʻilmoqda …», with the latest time the source frees.
 
 - **Which sources.** `make collect` with no `SOURCE` prints the ones it takes, read from the
-  worker's table: the built collectors (today `directories`, `exhibitors`, `serp_layer`). A slot whose
+  worker's table: the built collectors (today `directories`, `exhibitors`, `serp_layer`, `brand_dealers`). A slot whose
   collector is not built yet (`hh_vacancies`, OLX, Instagram, the maps …) says «hali
   qurilmagan» and is offered the day its task fills the slot. A variant slot (a source's
   second cadence, such as `directories_full`) is run by hand only when named in
@@ -228,6 +228,14 @@ other is told «… hozir yigʻilmoqda …», with the latest time the source fr
     searxng`; public engines may refuse a server's address, so it can go quiet for a day. Then
     `make reload`, switch on `serp_layer` and the engine's row (`search_brave` /
     `search_searxng`) on `/manbalar`, and try one run with `make collect SOURCE=serp_layer`.
+
+14. The dealers of Chinese brands (`brand_dealers`, 03 §2.10): container-scale importers. It
+    asks **our own SearXNG only** (item 13's container; a Brave key is not used), so it costs
+    nothing: with `SEARXNG_URL` set, switch on `brand_dealers` and `search_searxng` on
+    `/manbalar`, keep the directories' rows on (a dealer's goldenpages / yellowpages / glotr card
+    is read only while its row is), and try `make collect SOURCE=brand_dealers`. The month's 216
+    searches are asked on the 1st–10th; a run by hand asks the next 22. The run's
+    `meta.verdicts` says what the sites were: `official`, `dealer`, `card`, or why turned away.
 
 ## 3. Incidents (06 §4.6)
 

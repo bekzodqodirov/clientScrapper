@@ -129,6 +129,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientscrapper.collectors import erp_sync, runner
 from clientscrapper.collectors.base import Collector
+from clientscrapper.collectors.brand_dealers import BrandDealers
 from clientscrapper.collectors.directories import Directories
 from clientscrapper.collectors.exhibitors import Exhibitors
 from clientscrapper.collectors.runner import run_collector
@@ -381,8 +382,14 @@ def job_table() -> tuple[JobSlot, ...]:
         _collector("maps", "0 10 * * 2", "T-33", "maps", primary=True, note="text"),
         _collector("maps_details", "30 10 * * *", "T-33", "maps", "details"),
         _collector("maps_2gis", "40 10 * * *", "T-33", "maps", "twogis"),
-        _collector(
-            "brand_dealers", "0 13 1-10 * *", "T-34", "brand_dealers", primary=True
+        JobSlot(
+            "brand_dealers",
+            ("0 13 1-10 * *",),
+            "T-34",
+            collector_job(BrandDealers),
+            source_key=BrandDealers.key,
+            primary=True,
+            note="the month's brand searches, a slice a day",
         ),
         _collector("uzum_sellers", "0 9 * * 5", "T-37", "uzum_sellers", primary=True),
         _collector("uzum_shops", "0 4 15 * *", "T-37", "uzum_sellers", "shops"),

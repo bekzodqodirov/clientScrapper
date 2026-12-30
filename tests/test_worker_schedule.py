@@ -104,6 +104,8 @@ BUILT = {
     # T-32: the exhibitor lists, Monday 09:00 on sources.exhibitors.cron.
     "exhibitors",
     "serp_layer",
+    # T-34: the brands' dealers, the 1st–10th at 13:00.
+    "brand_dealers",
     # T-15: the classifier, woken by the collector's NOTIFY.
     "classify",
     # T-16: the batch lane (services/model_jobs).

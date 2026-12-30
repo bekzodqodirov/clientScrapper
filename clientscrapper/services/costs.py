@@ -158,6 +158,8 @@ SUBSOURCE_PREFIXES: Final[Mapping[str, tuple[str, ...]]] = {
     "serp_layer": ("search_",),
     "directories": ("directories_",),
     "maps": ("maps_",),
+    # The free engine alone: a brand search never spends Brave's credit.
+    "brand_dealers": ("search_searxng",),
 }
 
 # The owner's switch that lets a SERP op borrow serp_reserve (default off).
