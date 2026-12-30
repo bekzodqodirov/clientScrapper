@@ -22,6 +22,7 @@ from clientscrapper.db import models as m
 from clientscrapper.db.session import SessionLocal
 from clientscrapper.services import classify, companies, costs
 from clientscrapper.services.classify import Classified
+from clientscrapper.services.pseudonyms import Pseudonymised, unmasked
 from clientscrapper.userbot import ingest, prefilter
 from clientscrapper.worker import main as worker
 from tests import classify_fixtures as cf
@@ -326,6 +327,45 @@ async def test_a_budget_refusal_keeps_the_message_queued(
     model_api.queue(message(BUYER), message(BUYER))
     later = await classify.classify_batch(now=NOW + timedelta(hours=1))
     assert later.applied == 2
+
+
+async def test_a_message_that_cannot_be_masked_does_not_stop_the_queue(
+    session, enabled, offline, tmp_path, model_api, monkeypatch, caplog
+):
+    """Production, 2026-12: the oldest message raised ``UnmaskedPayload``,
+    stayed the oldest, and every run after it died on it (5,200 of them)."""
+    [bad, good] = await queued(session, offline, tmp_path, ASK, ASK + " Tez")
+    whole = classify.user_content
+
+    def leaky(**kwargs):
+        made = whole(**kwargs)
+        if kwargs["text"] == ASK:
+            return Pseudonymised(made.text + " +998 90 000 00 01", made.reverse)
+        return made
+
+    monkeypatch.setattr(classify, "user_content", leaky)
+    model_api.queue(message(BUYER))
+    report = await classify.classify_batch(now=NOW)
+    assert (report.claimed, report.unmasked, report.applied) == (2, 1, 1)
+    assert len(model_api.requests) == 1  # the bad one was never sent
+    for row_id in (bad, good):
+        assert (await interaction(session, row_id)).processed_at == NOW
+    [note] = [r for r in caplog.records if "not masked" in r.getMessage()]
+    assert note.pattern == "PHONE_RE"
+
+
+@pytest.mark.parametrize("bio", ["Optom. Instagram:", "tg:", "Telegram ID -", "ig"])
+def test_a_bio_ending_in_a_bare_label_does_not_swallow_the_next_line(bio):
+    made = classify.user_content(
+        chat_type="group",
+        title="Namuna Optom",
+        occurred_at=NOW,
+        bio=bio,
+        text=ASK,
+        names=[],
+    )
+    assert unmasked(made.text) == []
+    assert f"SENDER_BIO: {bio} ;\nTEXT: " in made.text
 
 
 async def test_no_client_claims_nothing(

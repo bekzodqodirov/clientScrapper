@@ -402,3 +402,21 @@ def test_a_long_run_that_is_no_number_stays():
     # A 17-digit 2GIS firm id is longer than any number; a PINFL is <ID>.
     assert p.unmasked("2GIS: 70000001012345678") == []
     assert p.unmasked("JSHSHIR 31234567890123") == ["PINFL_RE"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # What a first masking left, or uncovered (production, 2026-12: one
+        # such message stopped the classifier for 5,200 runs).
+        "Razmerlar 36 37 38 39 40 41 42 43 44 45 46 47 48",
+        "8 916 000 00 77 1234567890",
+        "90 000-00-01+7 701 000 00 00",
+        "info@namuna.uza.b@mail.ru",
+        "Rustam@namuna_admin",
+    ],
+)
+def test_what_a_masking_uncovers_is_masked_too(text):
+    result = pseudonymise(text, names=["Rustam"])
+    assert_masked(result.text)
+    assert restore(result.text, result.reverse) == text

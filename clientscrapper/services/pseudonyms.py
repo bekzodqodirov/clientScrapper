@@ -121,6 +121,13 @@ JON: Final = ("jon", "жон")
 # A Russian name's endings: keywords' noun endings and the adjectival
 # instrumental of a «-ов»/«-ин» surname («Ивановым», «Пушкиным»).
 RU_NAME_ENDINGS: Final = (*RU_ENDINGS, "ым", "им")
+# A replacement can uncover a shape that was not there before: a digit run is
+# masked up to a number's length and what is left of it is a run of its own (a
+# list of sizes), a phone token sets free the «+7 …» written against it, a name
+# token the «@…» behind it. The steps run again until nothing is left; each
+# round turns text into tokens, which no step reads, so a few are enough. A
+# text clean after the first round is never touched again.
+ROUNDS_MAX: Final = 12
 _A: Final = APOSTROPHE_CLASS
 _CYRILLIC: Final = re.compile(r"[Ѐ-ӿ]")
 
@@ -418,11 +425,15 @@ def pseudonymise(
     stems = _name_words(tokens.names())
     held = {_name_key(stem) for stem in stems}
     words = [w for w in _name_words(names) if _name_key(w) not in held]
+    known = _known_handles(handles)
     masked = text
-    for step in _PASSES:
-        masked = step(masked, tokens)
-    masked = _mask_handles(masked, _known_handles(handles), tokens)
-    masked = _mask_names(masked, words, tokens, stems=stems)
+    for _ in range(ROUNDS_MAX):
+        for step in _PASSES:
+            masked = step(masked, tokens)
+        masked = _mask_handles(masked, known, tokens)
+        masked = _mask_names(masked, words, tokens, stems=stems)
+        if not unmasked(masked):
+            break
     return Pseudonymised(masked, tokens.reverse)
 
 
